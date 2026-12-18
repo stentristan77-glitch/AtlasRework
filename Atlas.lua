@@ -556,7 +556,6 @@ do
 						autodig = false,
 						scorching = true,
 						scorchingscore = 0,
-						puppyball = false,
 						xflame = false,
 						xflametokens = 25,
 						pop = true,
@@ -48600,107 +48599,6 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end, nil, "boostersmaintain")
 		end
 		do
-			-- [Puppy Ball] kick Puppy Bee's Fetch / Reindeer Fetch ball while farming
-			local ballParts = {}
-			local ballConn
-			local lastStatus, statusWrap = "", nil
-			local lastKick = 0
-			local BUSY = { "Converting", "Killing", "Using", "Buying", "Purchasing", "Claiming", "Planting",
-				"Harvesting", "Feeding", "Donating", "Condensing", "Doing", "Starting", "Preparing", "Equiping",
-				"Following", "Preparing" }
-			-- Fetch / Reindeer Fetch balls are parented straight to workspace (e.g. "ReindeerBall")
-			local SKIP = { snowball = true, gummyball = true, puffball = true, balloon = true }
-			local function isBall(d)
-				if d.Parent ~= workspace then
-					return false
-				end
-				local n = string.lower(d.Name)
-				if SKIP[n] then
-					return false
-				end
-				return n == "reindeerball" or string.find(n, "puppy", 1, true) or string.find(n, "fetch", 1, true)
-					or (string.sub(n, -4) == "ball" and #n > 4)
-			end
-			local function onAdded(d)
-				if d:IsA("BasePart") and isBall(d) then
-					ballParts[d] = true
-				end
-			end
-			threadManager:Add("puppyball", function()
-				local last = 0
-				while RunService.Heartbeat:Wait() do
-					if os.clock() - last >= 0.15 then
-						last = os.clock()
-						local autofarm = userConfig.autofarm
-						local on = autofarm.puppyball and autofarm.enabled
-						if on and not ballConn then
-							ballConn = workspace.ChildAdded:Connect(onAdded)
-							for _, c in ipairs(workspace:GetChildren()) do
-								onAdded(c)
-							end
-						elseif not on and ballConn then
-							ballConn:Disconnect()
-							ballConn = nil
-							ballParts = {}
-						end
-						if on then
-							pcall(function()
-								if not (Humanoid and HumanoidRootPart and Humanoid.Health > 0) then
-									return
-								end
-								-- only kick while Atlas's status says "Farming ..." (not converting, killing, etc.)
-								if logger and logger.status and logger.status ~= statusWrap then
-									local orig = logger.status
-									statusWrap = function(p, ...)
-										local parts = {}
-										for i = 1, select("#", ...) do
-											parts[i] = tostring(select(i, ...))
-										end
-										lastStatus = table.concat(parts, " ")
-										return orig(p, ...)
-									end
-									logger.status = statusWrap
-								end
-								-- skip while Atlas is clearly doing something other than farming
-								for _, w in ipairs(BUSY) do
-									if string.sub(lastStatus, 1, #w) == w then
-										return
-									end
-								end
-								local myPos = HumanoidRootPart.Position
-								if not getFieldAtPosition(myPos) then
-									return
-								end
-								local best, bestDist
-								for p in pairs(ballParts) do
-									if not p.Parent then
-										ballParts[p] = nil
-									else
-										local dist = (p.Position - myPos).Magnitude
-										if dist < 60 and (not bestDist or dist < bestDist) then
-											best, bestDist = p, dist
-										end
-									end
-								end
-								-- Atlas's own movement overrides walking, so step onto the ball to kick it
-								if best and bestDist < 40 and os.clock() - lastKick > 1.2 then
-									lastKick = os.clock()
-									if firetouchinterest then
-										-- simulate touching the ball without moving you
-										firetouchinterest(HumanoidRootPart, best, 0)
-										RunService.Heartbeat:Wait()
-										firetouchinterest(HumanoidRootPart, best, 1)
-									else
-										HumanoidRootPart.CFrame = CFrame.new(best.Position + Vector3.new(0, 1, 0))
-									end
-								end
-							end)
-						end
-					end
-				end
-			end)
-		end
-		do
 			local u1860
 			local function v1861(p325, p326)
 				if not p326:FindFirstChild("HumanoidRootPart") then
@@ -62492,9 +62390,6 @@ do
 		addSlider("Maximum Scorching Score", farmSettings, nil, 0, 250, autofarm, "scorchingscore", {
 			Left = true,
 		})
-	farming.puppyball = addSwitch("Auto Kick Puppy Ball", farmSettings, function() end, autofarm, "puppyball", {
-		Tooltip = "Walks into Puppy Bee's Fetch or\nReindeer Fetch ball while farming",
-	})
 	farming.xflame = addSwitch("Auto Line Up X-Flame (When >= 18)", farmSettings, function(p700)
 		taskManager.tasks.xflamelineup = p700 or nil
 		connectionManager.passives(p700)
@@ -66612,7 +66507,6 @@ if built ~= 1 then
 		uiLib.ToggleSwitch(farming2.sprinklers, autofarm2.sprinklers)
 		uiLib.ToggleSwitch(farming2.autodig, autofarm2.autodig)
 		uiLib.ToggleSwitch(farming2.scorching, autofarm2.scorching)
-		uiLib.ToggleSwitch(farming2.puppyball, autofarm2.puppyball == true)
 		uiLib.SetSlider(farming2.scorchingscore, autofarm2.scorchingscore)
 		uiLib.ToggleSwitch(farming2.xflame, autofarm2.xflame)
 		uiLib.SetSlider(farming2.xflametokens, autofarm2.xflametokens)
