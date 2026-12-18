@@ -48603,53 +48603,22 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			-- [Puppy Ball] kick Puppy Bee's Fetch / Reindeer Fetch ball while farming
 			local ballParts = {}
 			local ballConn
-			local SKIP = { "balloon", "snowball", "gummyball", "puffball", "bubble", "flame", "fire", "token", "coconut" }
-			local HIT = { "fetch", "puppy", "reindeer", "ball", "kick" }
-			local function has(n, list)
-				for _, w in ipairs(list) do
-					if string.find(n, w, 1, true) then
-						return true
-					end
-				end
-				return false
-			end
+			-- Fetch / Reindeer Fetch balls are parented straight to workspace (e.g. "ReindeerBall")
+			local SKIP = { snowball = true, gummyball = true, puffball = true, balloon = true }
 			local function isBall(d)
-				local n = string.lower(d.Name)
-				local pn = d.Parent and string.lower(d.Parent.Name) or ""
-				if has(n, SKIP) or has(pn, SKIP) then
+				if d.Parent ~= workspace then
 					return false
 				end
-				if has(n, HIT) or has(pn, HIT) then
-					return true
+				local n = string.lower(d.Name)
+				if SKIP[n] then
+					return false
 				end
-				return d:IsA("Part") and d.Shape == Enum.PartType.Ball and d.Size.Magnitude > 2
-			end
-			-- debug: remember names of new parts that appear near you, so the real ball name can be found
-			local seenNames, newNames, lastNote, chased = {}, {}, 0, {}
-			local function note(title, text)
-				pcall(function()
-					game:GetService("StarterGui"):SetCore("SendNotification", { Title = title, Text = text, Duration = 8 })
-				end)
+				return n == "reindeerball" or string.find(n, "puppy", 1, true) or string.find(n, "fetch", 1, true)
+					or (string.sub(n, -4) == "ball" and #n > 4)
 			end
 			local function onAdded(d)
-				if not d:IsA("BasePart") then
-					return
-				end
-				if Character and d:IsDescendantOf(Character) then
-					return
-				end
-				if isBall(d) then
+				if d:IsA("BasePart") and isBall(d) then
 					ballParts[d] = true
-				end
-				if HumanoidRootPart and (d.Position - HumanoidRootPart.Position).Magnitude < 40 then
-					local key = (d.Parent and d.Parent.Name or "?") .. "/" .. d.Name
-					if not seenNames[key] then
-						seenNames[key] = true
-						table.insert(newNames, key)
-						pcall(function()
-							appendfile("puppy_debug.txt", key .. "\n")
-						end)
-					end
 				end
 			end
 			threadManager:Add("puppyball", function()
@@ -48660,7 +48629,10 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 						local autofarm = userConfig.autofarm
 						local on = autofarm.puppyball and autofarm.enabled
 						if on and not ballConn then
-							ballConn = workspace.DescendantAdded:Connect(onAdded)
+							ballConn = workspace.ChildAdded:Connect(onAdded)
+							for _, c in ipairs(workspace:GetChildren()) do
+								onAdded(c)
+							end
 						elseif not on and ballConn then
 							ballConn:Disconnect()
 							ballConn = nil
@@ -48686,24 +48658,8 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 										end
 									end
 								end
-								if best then
-									local key = best.Name
-									if not chased[key] then
-										chased[key] = true
-										note("Puppy Ball", "Kicking: " .. (best.Parent and best.Parent.Name or "?") .. "/" .. key)
-									end
-									if bestDist > 3 then
-										Humanoid:MoveTo(best.Position)
-									end
-								end
-								if #newNames > 0 and os.clock() - lastNote > 20 then
-									lastNote = os.clock()
-									local shown = {}
-									for i = 1, math.min(5, #newNames) do
-										shown[i] = newNames[i]
-									end
-									newNames = {}
-									note("New near you", table.concat(shown, ", "))
+								if best and bestDist > 3 then
+									Humanoid:MoveTo(best.Position)
 								end
 							end)
 						end
