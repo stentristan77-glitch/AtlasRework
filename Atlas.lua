@@ -48603,6 +48603,11 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			-- [Puppy Ball] kick Puppy Bee's Fetch / Reindeer Fetch ball while farming
 			local ballParts = {}
 			local ballConn
+			local lastStatus, statusWrap = "", nil
+			local lastKick = 0
+			local BUSY = { "Converting", "Killing", "Using", "Buying", "Purchasing", "Claiming", "Planting",
+				"Harvesting", "Feeding", "Donating", "Condensing", "Doing", "Starting", "Preparing", "Equiping",
+				"Following", "Preparing" }
 			-- Fetch / Reindeer Fetch balls are parented straight to workspace (e.g. "ReindeerBall")
 			local SKIP = { snowball = true, gummyball = true, puffball = true, balloon = true }
 			local function isBall(d)
@@ -48643,11 +48648,24 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 								if not (Humanoid and HumanoidRootPart and Humanoid.Health > 0) then
 									return
 								end
-								-- don't pull you back while Atlas is heading to the hive / converting
-								local t1, t2 = taskManager.task1, taskManager.task2
-								local busy = { convert = true, hive = true }
-								if (t1 and busy[t1.name]) or (t2 and busy[t2.name]) then
-									return
+								-- only kick while Atlas's status says "Farming ..." (not converting, killing, etc.)
+								if logger and logger.status and logger.status ~= statusWrap then
+									local orig = logger.status
+									statusWrap = function(p, ...)
+										local parts = {}
+										for i = 1, select("#", ...) do
+											parts[i] = tostring(select(i, ...))
+										end
+										lastStatus = table.concat(parts, " ")
+										return orig(p, ...)
+									end
+									logger.status = statusWrap
+								end
+								-- skip while Atlas is clearly doing something other than farming
+								for _, w in ipairs(BUSY) do
+									if string.sub(lastStatus, 1, #w) == w then
+										return
+									end
 								end
 								local myPos = HumanoidRootPart.Position
 								if not getFieldAtPosition(myPos) then
@@ -48664,8 +48682,17 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 										end
 									end
 								end
-								if best and bestDist > 3 then
-									Humanoid:MoveTo(best.Position)
+								-- Atlas's own movement overrides walking, so step onto the ball to kick it
+								if best and bestDist < 40 and os.clock() - lastKick > 1.2 then
+									lastKick = os.clock()
+									if firetouchinterest then
+										-- simulate touching the ball without moving you
+										firetouchinterest(HumanoidRootPart, best, 0)
+										RunService.Heartbeat:Wait()
+										firetouchinterest(HumanoidRootPart, best, 1)
+									else
+										HumanoidRootPart.CFrame = CFrame.new(best.Position + Vector3.new(0, 1, 0))
+									end
 								end
 							end)
 						end
