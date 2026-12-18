@@ -48643,6 +48643,12 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 								if not (Humanoid and HumanoidRootPart and Humanoid.Health > 0) then
 									return
 								end
+								-- don't pull you back while Atlas is heading to the hive / converting
+								local t1, t2 = taskManager.task1, taskManager.task2
+								local busy = { convert = true, hive = true }
+								if (t1 and busy[t1.name]) or (t2 and busy[t2.name]) then
+									return
+								end
 								local myPos = HumanoidRootPart.Position
 								if not getFieldAtPosition(myPos) then
 									return
