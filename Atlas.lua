@@ -48603,18 +48603,53 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			-- [Puppy Ball] kick Puppy Bee's Fetch / Reindeer Fetch ball while farming
 			local ballParts = {}
 			local ballConn
-			local function isBallName(n)
-				n = string.lower(n)
-				if string.find(n, "balloon", 1, true) or string.find(n, "snowball", 1, true)
-					or string.find(n, "gummyball", 1, true) or string.find(n, "puffball", 1, true) then
+			local SKIP = { "balloon", "snowball", "gummyball", "puffball", "bubble", "flame", "fire", "token", "coconut" }
+			local HIT = { "fetch", "puppy", "reindeer", "ball", "kick" }
+			local function has(n, list)
+				for _, w in ipairs(list) do
+					if string.find(n, w, 1, true) then
+						return true
+					end
+				end
+				return false
+			end
+			local function isBall(d)
+				local n = string.lower(d.Name)
+				local pn = d.Parent and string.lower(d.Parent.Name) or ""
+				if has(n, SKIP) or has(pn, SKIP) then
 					return false
 				end
-				return string.find(n, "fetch", 1, true) or string.find(n, "puppy", 1, true)
-					or string.find(n, "reindeer", 1, true) or string.find(n, "ball", 1, true)
+				if has(n, HIT) or has(pn, HIT) then
+					return true
+				end
+				return d:IsA("Part") and d.Shape == Enum.PartType.Ball and d.Size.Magnitude > 2
+			end
+			-- debug: remember names of new parts that appear near you, so the real ball name can be found
+			local seenNames, newNames, lastNote, chased = {}, {}, 0, {}
+			local function note(title, text)
+				pcall(function()
+					game:GetService("StarterGui"):SetCore("SendNotification", { Title = title, Text = text, Duration = 8 })
+				end)
 			end
 			local function onAdded(d)
-				if d:IsA("BasePart") and isBallName(d.Name) then
+				if not d:IsA("BasePart") then
+					return
+				end
+				if Character and d:IsDescendantOf(Character) then
+					return
+				end
+				if isBall(d) then
 					ballParts[d] = true
+				end
+				if HumanoidRootPart and (d.Position - HumanoidRootPart.Position).Magnitude < 40 then
+					local key = (d.Parent and d.Parent.Name or "?") .. "/" .. d.Name
+					if not seenNames[key] then
+						seenNames[key] = true
+						table.insert(newNames, key)
+						pcall(function()
+							appendfile("puppy_debug.txt", key .. "\n")
+						end)
+					end
 				end
 			end
 			threadManager:Add("puppyball", function()
@@ -48651,8 +48686,24 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 										end
 									end
 								end
-								if best and bestDist > 3 then
-									Humanoid:MoveTo(best.Position)
+								if best then
+									local key = best.Name
+									if not chased[key] then
+										chased[key] = true
+										note("Puppy Ball", "Kicking: " .. (best.Parent and best.Parent.Name or "?") .. "/" .. key)
+									end
+									if bestDist > 3 then
+										Humanoid:MoveTo(best.Position)
+									end
+								end
+								if #newNames > 0 and os.clock() - lastNote > 20 then
+									lastNote = os.clock()
+									local shown = {}
+									for i = 1, math.min(5, #newNames) do
+										shown[i] = newNames[i]
+									end
+									newNames = {}
+									note("New near you", table.concat(shown, ", "))
 								end
 							end)
 						end
