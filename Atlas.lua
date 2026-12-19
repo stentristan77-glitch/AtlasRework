@@ -556,6 +556,7 @@ do
 						autodig = false,
 						scorching = true,
 						scorchingscore = 0,
+						puppyball = false,
 						xflame = false,
 						xflametokens = 25,
 						pop = true,
@@ -48599,6 +48600,90 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end, nil, "boostersmaintain")
 		end
 		do
+			-- [Puppy Ball] kick Puppy Bee's Fetch / Reindeer Fetch ball by stepping onto it
+			local ballParts = {}
+			local ballConn
+			local lastStatus, statusWrap = "", nil
+			local lastKick = 0
+			local SKIP = { snowball = true, gummyball = true, puffball = true, balloon = true }
+			local function isBall(d)
+				if d.Parent ~= workspace then
+					return false
+				end
+				local n = string.lower(d.Name)
+				if SKIP[n] then
+					return false
+				end
+				return n == "reindeerball" or string.find(n, "puppy", 1, true) or string.find(n, "fetch", 1, true)
+					or (string.sub(n, -4) == "ball" and #n > 4)
+			end
+			local function onAdded(d)
+				if d:IsA("BasePart") and isBall(d) then
+					ballParts[d] = true
+				end
+			end
+			threadManager:Add("puppyball", function()
+				local last = 0
+				while RunService.Heartbeat:Wait() do
+					if os.clock() - last >= 0.1 then
+						last = os.clock()
+						local autofarm = userConfig.autofarm
+						local on = autofarm.puppyball and autofarm.enabled
+						if on and not ballConn then
+							ballConn = workspace.ChildAdded:Connect(onAdded)
+							for _, c in ipairs(workspace:GetChildren()) do
+								onAdded(c)
+							end
+						elseif not on and ballConn then
+							ballConn:Disconnect()
+							ballConn = nil
+							ballParts = {}
+						end
+						if on then
+							pcall(function()
+								if not (Humanoid and HumanoidRootPart and Humanoid.Health > 0) then
+									return
+								end
+								-- track Atlas's status line so we can skip converting
+								if logger and logger.status and logger.status ~= statusWrap then
+									local orig = logger.status
+									statusWrap = function(p, ...)
+										local parts = {}
+										for i = 1, select("#", ...) do
+											parts[i] = tostring(select(i, ...))
+										end
+										lastStatus = table.concat(parts, " ")
+										return orig(p, ...)
+									end
+									logger.status = statusWrap
+								end
+								if string.sub(lastStatus, 1, 10) == "Converting" then
+									return
+								end
+								local myPos = HumanoidRootPart.Position
+								local best, bestDist
+								for p in pairs(ballParts) do
+									if not p.Parent then
+										ballParts[p] = nil
+									else
+										local dist = (p.Position - myPos).Magnitude
+										if not bestDist or dist < bestDist then
+											best, bestDist = p, dist
+										end
+									end
+								end
+								-- the game counts a kick when your character touches the ball, so step onto it
+								if best and bestDist < 80 and os.clock() - lastKick > 0.8 then
+									lastKick = os.clock()
+									HumanoidRootPart.CFrame = CFrame.new(best.Position + Vector3.new(0, 1.5, 0))
+								end
+							end)
+						end
+					end
+				end
+			end)
+		end
+		do
 			local u1860
 			local function v1861(p325, p326)
 				if not p326:FindFirstChild("HumanoidRootPart") then
@@ -62390,6 +62475,9 @@ do
 		addSlider("Maximum Scorching Score", farmSettings, nil, 0, 250, autofarm, "scorchingscore", {
 			Left = true,
 		})
+	farming.puppyball = addSwitch("Auto Kick Puppy Ball", farmSettings, function() end, autofarm, "puppyball", {
+		Tooltip = "Steps onto Puppy Bee's Fetch or\nReindeer Fetch ball to kick it",
+	})
 	farming.xflame = addSwitch("Auto Line Up X-Flame (When >= 18)", farmSettings, function(p700)
 		taskManager.tasks.xflamelineup = p700 or nil
 		connectionManager.passives(p700)
@@ -66507,6 +66595,7 @@ if built ~= 1 then
 		uiLib.ToggleSwitch(farming2.sprinklers, autofarm2.sprinklers)
 		uiLib.ToggleSwitch(farming2.autodig, autofarm2.autodig)
 		uiLib.ToggleSwitch(farming2.scorching, autofarm2.scorching)
+		uiLib.ToggleSwitch(farming2.puppyball, autofarm2.puppyball == true)
 		uiLib.SetSlider(farming2.scorchingscore, autofarm2.scorchingscore)
 		uiLib.ToggleSwitch(farming2.xflame, autofarm2.xflame)
 		uiLib.SetSlider(farming2.xflametokens, autofarm2.xflametokens)
