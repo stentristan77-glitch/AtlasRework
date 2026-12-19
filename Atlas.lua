@@ -557,6 +557,7 @@ do
 						scorching = true,
 						scorchingscore = 0,
 						puppyball = false,
+						puppyrefresh = 240,
 						xflame = false,
 						xflametokens = 25,
 						pop = true,
@@ -48694,12 +48695,40 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 									end
 								end
 								-- the game counts a kick when your character touches the ball, so run into it
-								if best and bestDist < 60 and getFieldAtPosition(myPos) then
+								-- at 10x Reindeer Guidance, leave the ball alone until the buff is close to running out
+								local function guidanceTimeLeft()
+									local start, stacks = runAsGame(BuffTile.GetBuffInfo, "Reindeer Guidance")
+									stacks = tonumber(stacks) or 0
+									local left = 0
+									local tile = runAsGame(BuffTile.GetBuffTile, "Reindeer Guidance")
+									local bg = tile and tile.Obj and tile.Obj:FindFirstChild("BG")
+									if bg then
+										left = bg.Bar.Size.Y.Scale * 15 * 60
+									elseif tonumber(start) then
+										left = 15 * 60 - (os.time() - start)
+									end
+									return stacks, left
+								end
+								local okG, stacks, left = pcall(guidanceTimeLeft)
+								if okG and stacks >= 10 and left > (userConfig.autofarm.puppyrefresh or 240) then
+									return
+								end
+								local myField = getFieldAtPosition(myPos)
+								if best and bestDist < 60 and myField then
 									-- aim a little ahead of where the ball is moving
 									local target = best.Position + best.AssemblyLinearVelocity * 0.25
-									local flat = Vector3.new(target.X - myPos.X, 0, target.Z - myPos.Z)
-									if flat.Magnitude > 0.5 then
-										chaseDir = flat.Unit
+									local ground = Vector3.new(target.X, myPos.Y, target.Z)
+									-- never leave the field: if the target is outside it, aim at the ball itself instead
+									if getFieldAtPosition(ground) ~= myField then
+										ground = Vector3.new(best.Position.X, myPos.Y, best.Position.Z)
+									end
+									local flat = Vector3.new(ground.X - myPos.X, 0, ground.Z - myPos.Z)
+									if getFieldAtPosition(ground) == myField and flat.Magnitude > 0.5 then
+										-- and stop if the next few steps would take you over the edge
+										local ahead = myPos + flat.Unit * 4
+										if getFieldAtPosition(ahead) == myField then
+											chaseDir = flat.Unit
+										end
 									end
 									if flat.Magnitude < 8 and best.Position.Y > myPos.Y + 3 then
 										Humanoid.Jump = true
@@ -62504,7 +62533,10 @@ do
 			Left = true,
 		})
 	farming.puppyball = addSwitch("Auto Kick Puppy Ball", farmSettings, function() end, autofarm, "puppyball", {
-		Tooltip = "Steps onto Puppy Bee's Fetch or\nReindeer Fetch ball to kick it",
+		Tooltip = "Runs into Puppy Bee's Fetch or\nReindeer Fetch ball to kick it",
+	})
+	farming.puppyrefresh = addSlider("Refresh 10x Guidance Below (s)", farmSettings, nil, 60, 900, autofarm, "puppyrefresh", {
+		Left = true,
 	})
 	farming.xflame = addSwitch("Auto Line Up X-Flame (When >= 18)", farmSettings, function(p700)
 		taskManager.tasks.xflamelineup = p700 or nil
@@ -66624,6 +66656,7 @@ if built ~= 1 then
 		uiLib.ToggleSwitch(farming2.autodig, autofarm2.autodig)
 		uiLib.ToggleSwitch(farming2.scorching, autofarm2.scorching)
 		uiLib.ToggleSwitch(farming2.puppyball, autofarm2.puppyball == true)
+		uiLib.SetSlider(farming2.puppyrefresh, autofarm2.puppyrefresh or 240)
 		uiLib.SetSlider(farming2.scorchingscore, autofarm2.scorchingscore)
 		uiLib.ToggleSwitch(farming2.xflame, autofarm2.xflame)
 		uiLib.SetSlider(farming2.xflametokens, autofarm2.xflametokens)
