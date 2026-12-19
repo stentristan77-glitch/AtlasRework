@@ -1168,6 +1168,7 @@ do
 						disconnectid = false,
 						graph = false,
 						graphurl = "",
+						boostgraph = false,
 						dashboard = false,
 						key = "",
 					},
@@ -48741,6 +48742,135 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end)
 		end
 		do
+			-- [Boost Graph] hourly Natro-style graph of field boosts + Reindeer Guidance, posted to Discord
+			local HttpS = game:GetService("HttpService")
+			local ALWAYS = { "Pine Tree Forest", "Bamboo Field", "Blue Flower Field" }
+			local hourKey, data = nil, {}
+			local EXTRA = { ["Reindeer Guidance"] = true, ["Sticker Stack"] = true, ["Snowflake"] = true }
+			local lastSnow
+			local function stacksOf(buff)
+				local ok, _, n = pcall(runAsGame, BuffTile.GetBuffInfo, buff)
+				return ok and tonumber(n) or 0
+			end
+			local function sendBoostGraph(hk, d)
+				local url = userConfig.webhook.graphurl ~= "" and userConfig.webhook.graphurl or userConfig.webhook.url
+				if not url or url == "" then
+					return
+				end
+				local names = {}
+				for _, f in ipairs(ALWAYS) do
+					table.insert(names, f)
+				end
+				for name, mins in pairs(d) do
+					if not EXTRA[name] and not table.find(names, name) then
+						for _, v in pairs(mins) do
+							if v > 0 then
+								table.insert(names, name)
+								break
+							end
+						end
+					end
+				end
+				table.insert(names, "Snowflake")
+				table.insert(names, "Sticker Stack")
+				table.insert(names, "Reindeer Guidance")
+				local labels, datasets, scales = {}, {}, {
+					x = { ticks = { color = "#bbbbbb", maxTicksLimit = 7 }, grid = { color = "#333333" } },
+				}
+				for m = 0, 59 do
+					labels[m + 1] = string.format("%02d:%02d", hk % 24, m)
+				end
+				for i, name in ipairs(names) do
+					local onOff = name == "Snowflake" or name == "Sticker Stack"
+					local vals, top = {}, name == "Reindeer Guidance" and 10 or onOff and 1 or 4
+					for m = 0, 59 do
+						local v = d[name] and d[name][m]
+						vals[m + 1] = v or 0
+						if v and v > top then
+							top = v
+						end
+					end
+					local id = "y" .. i
+					local color = name == "Reindeer Guidance" and "#ff9f1c" or onOff and "#aaaaaa" or "#2ecc40"
+					local short = string.gsub(string.gsub(name, " Forest", ""), " Field", "")
+					table.insert(datasets, {
+						label = short, data = vals, yAxisID = id, stepped = true, fill = true,
+						borderColor = color, backgroundColor = color .. "33", pointRadius = 0, borderWidth = 2,
+					})
+					scales[id] = {
+						stack = "rows", stackWeight = 1, offset = true, min = 0, max = top,
+						ticks = { stepSize = top, color = "#bbbbbb", display = not onOff },
+						title = { display = true, text = short, color = "#ffffff" },
+						grid = { color = "#333333" },
+					}
+				end
+				local body = HttpS:JSONEncode({
+					version = "4", width = 1100, height = 90 * #names + 60, backgroundColor = "#1c1c1c",
+					chart = { type = "line", data = { labels = labels, datasets = datasets },
+						options = { animation = false, plugins = { legend = { display = false } }, scales = scales } },
+				})
+				local req = request or http_request
+				local ok, res = pcall(req, { Url = "https://quickchart.io/chart/create", Method = "POST",
+					Headers = { ["Content-Type"] = "application/json" }, Body = body })
+				if not (ok and res and res.Body) then
+					return
+				end
+				local ok2, info = pcall(HttpS.JSONDecode, HttpS, res.Body)
+				if not (ok2 and info and info.url) then
+					return
+				end
+				pcall(req, { Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" },
+					Body = HttpS:JSONEncode({ embeds = { {
+						title = string.format("Boost uptime %02d:00 - %02d:00", hk % 24, (hk + 1) % 24),
+						color = 3066944, image = { url = info.url },
+					} } }) })
+			end
+			atlasSendBoostGraph = function()
+				if hourKey then
+					sendBoostGraph(hourKey, data)
+				end
+			end
+			threadManager:Add("boostgraph", function()
+				while task.wait(10) do
+					if userConfig.webhook.boostgraph then
+						pcall(function()
+							local t = os.date("*t")
+							local hk = t.hour
+							if hourKey and hk ~= hourKey then
+								local oldKey, oldData = hourKey, data
+								task.spawn(sendBoostGraph, oldKey, oldData)
+								data = {}
+							end
+							hourKey = hk
+							local function put(name, v)
+								data[name] = data[name] or {}
+								local cur = data[name][t.min]
+								if not cur or v > cur then
+									data[name][t.min] = v
+								end
+							end
+							for _, z in ipairs(fieldZones or {}) do
+								local v = stacksOf(z.name .. " Boost")
+								if v > 0 or table.find(ALWAYS, z.name) then
+									put(z.name, v)
+								end
+							end
+							put("Reindeer Guidance", stacksOf("Reindeer Guidance"))
+							-- Sticker Stack: on while its buff is running
+							local stats = runAsGame(ClientStatCache.Get)
+							local mods = runAsGame(gameModules.StatModifiers.GetModsBySource, stats, "Sticker Stack")
+							local m1 = mods and mods[1]
+							put("Sticker Stack", (m1 and m1.Dur - (os.time() - m1.Start) > 0) and 1 or 0)
+							-- Snowflake: mark the minute whenever your snowflake count goes down (one was used)
+							local snow = stats and stats.Eggs and stats.Eggs.Snowflake or 0
+							put("Snowflake", (lastSnow and snow < lastSnow) and 1 or 0)
+							lastSnow = snow
+						end)
+					end
+				end
+			end)
+		end
+		do
 			local u1860
 			local function v1861(p325, p326)
 				if not p326:FindFirstChild("HumanoidRootPart") then
@@ -65404,6 +65534,14 @@ do
 	addButton("Send Test", graphSettings, function()
 		webhookClient:sendgraph()
 	end)
+	webhook.boostgraph = addSwitch("Boost Graph (hourly)", graphSettings, function() end, webhook2, "boostgraph", {
+		Tooltip = "Posts a Natro-style graph of field boosts\nand Reindeer Guidance every hour",
+	})
+	addButton("Send Boost Graph Now", graphSettings, function()
+		if atlasSendBoostGraph then
+			task.spawn(atlasSendBoostGraph)
+		end
+	end)
 	if isDesktop then
 		uiLib.ToggleFolder(graphSettings, true)
 	end
@@ -67098,6 +67236,7 @@ if built ~= 1 then
 		uiLib.ToggleSwitch(webhook.disconnect, webhook2.disconnect)
 		uiLib.SetTextBox(webhook.disconnectid, webhook2.disconnectid)
 		uiLib.ToggleSwitch(webhook.graphenabled, webhook2.graph)
+		uiLib.ToggleSwitch(webhook.boostgraph, webhook2.boostgraph == true)
 		uiLib.SetTextBox(webhook.graphurl, webhook2.graphurl)
 		uiLib.ToggleSwitch(webhook.dashboard, webhook2.dashboard)
 		uiLib.SetTextBox(webhook.key, webhook2.key)
