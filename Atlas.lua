@@ -48600,11 +48600,25 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end, nil, "boostersmaintain")
 		end
 		do
-			-- [Puppy Ball] kick Puppy Bee's Fetch / Reindeer Fetch ball by stepping onto it
+			-- [Puppy Ball] walk into Puppy Bee's Fetch / Reindeer Fetch ball to kick it (no teleporting)
 			local ballParts = {}
 			local ballConn
 			local lastStatus, statusWrap = "", nil
-			local lastKick = 0
+			local chaseDir, moveHooked = nil, false
+			-- Atlas steers with Humanoid:Move every frame; while chasing, swap its direction for ours
+			local function hookMove()
+				if moveHooked or not hookmetamethod then
+					return
+				end
+				moveHooked = true
+				local oldNc
+				oldNc = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+					if chaseDir and self == Humanoid and getnamecallmethod() == "Move" then
+						return oldNc(self, chaseDir, false)
+					end
+					return oldNc(self, ...)
+				end))
+			end
 			local SKIP = { snowball = true, gummyball = true, puffball = true, balloon = true }
 			local function isBall(d)
 				if d.Parent ~= workspace then
@@ -48625,11 +48639,18 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			threadManager:Add("puppyball", function()
 				local last = 0
 				while RunService.Heartbeat:Wait() do
+					if chaseDir and Humanoid then
+						pcall(function()
+							Humanoid:Move(chaseDir, false)
+						end)
+					end
 					if os.clock() - last >= 0.1 then
 						last = os.clock()
+						chaseDir = nil
 						local autofarm = userConfig.autofarm
 						local on = autofarm.puppyball and autofarm.enabled
 						if on and not ballConn then
+							hookMove()
 							ballConn = workspace.ChildAdded:Connect(onAdded)
 							for _, c in ipairs(workspace:GetChildren()) do
 								onAdded(c)
@@ -48672,10 +48693,17 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 										end
 									end
 								end
-								-- the game counts a kick when your character touches the ball, so step onto it
-								if best and bestDist < 80 and os.clock() - lastKick > 0.8 then
-									lastKick = os.clock()
-									HumanoidRootPart.CFrame = CFrame.new(best.Position + Vector3.new(0, 1.5, 0))
+								-- the game counts a kick when your character touches the ball, so run into it
+								if best and bestDist < 60 and getFieldAtPosition(myPos) then
+									-- aim a little ahead of where the ball is moving
+									local target = best.Position + best.AssemblyLinearVelocity * 0.25
+									local flat = Vector3.new(target.X - myPos.X, 0, target.Z - myPos.Z)
+									if flat.Magnitude > 0.5 then
+										chaseDir = flat.Unit
+									end
+									if flat.Magnitude < 8 and best.Position.Y > myPos.Y + 3 then
+										Humanoid.Jump = true
+									end
 								end
 							end)
 						end
