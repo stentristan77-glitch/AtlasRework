@@ -1168,7 +1168,6 @@ do
 						disconnectid = false,
 						graph = false,
 						graphurl = "",
-						boostgraph = false,
 						dashboard = false,
 						key = "",
 					},
@@ -48602,269 +48601,132 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end, nil, "boostersmaintain")
 		end
 		do
-			-- [Puppy Ball] walk into Puppy Bee's Fetch / Reindeer Fetch ball to kick it (no teleporting)
-			local ballParts = {}
-			local ballConn
+			-- [Farm Puppy] walk into Puppy Bee's Fetch / Reindeer Fetch ball to kick it (light version, no hooks)
+			local ballParts, ballCount = {}, 0
+			local ballConn, stepConn
 			local lastStatus, statusWrap = "", nil
-			local chaseDir, moveHooked = nil, false
-			-- Atlas steers with Humanoid:Move every frame; while chasing, swap its direction for ours
-			local function hookMove()
-				if moveHooked or not hookmetamethod then
+			local chaseDir = nil
+			local guideOk, guideNext = false, 0
+			local function onAdded(d)
+				local n = d.Name
+				-- cheap name check first; only then look closer
+				if string.sub(n, -4) ~= "Ball" and string.sub(n, -4) ~= "ball" and not string.find(n, "Fetch", 1, true) then
 					return
 				end
-				moveHooked = true
-				local oldNc
-				oldNc = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-					if chaseDir and self == Humanoid and getnamecallmethod() == "Move" then
-						return oldNc(self, chaseDir, false)
-					end
-					return oldNc(self, ...)
-				end))
-			end
-			local SKIP = { snowball = true, gummyball = true, puffball = true, balloon = true }
-			local function isBall(d)
-				if d.Parent ~= workspace then
-					return false
+				local l = string.lower(n)
+				if l == "snowball" or l == "gummyball" or l == "puffball" then
+					return
 				end
-				local n = string.lower(d.Name)
-				if SKIP[n] then
-					return false
-				end
-				return n == "reindeerball" or string.find(n, "puppy", 1, true) or string.find(n, "fetch", 1, true)
-					or (string.sub(n, -4) == "ball" and #n > 4)
-			end
-			local function onAdded(d)
-				if d:IsA("BasePart") and isBall(d) then
+				if d:IsA("BasePart") then
 					ballParts[d] = true
+					ballCount += 1
 				end
+			end
+			local function guidanceFull()
+				-- true while at 10x Reindeer Guidance with more than the refresh time left
+				local start, stacks = runAsGame(BuffTile.GetBuffInfo, "Reindeer Guidance")
+				if (tonumber(stacks) or 0) < 10 then
+					return false
+				end
+				local left = 0
+				local tile = runAsGame(BuffTile.GetBuffTile, "Reindeer Guidance")
+				local bg = tile and tile.Obj and tile.Obj:FindFirstChild("BG")
+				if bg then
+					left = bg.Bar.Size.Y.Scale * 15 * 60
+				elseif tonumber(start) then
+					left = 15 * 60 - (os.time() - start)
+				end
+				return left > (userConfig.autofarm.puppyrefresh or 240)
 			end
 			threadManager:Add("puppyball", function()
-				local last = 0
-				while RunService.Heartbeat:Wait() do
-					if chaseDir and Humanoid then
-						pcall(function()
-							Humanoid:Move(chaseDir, false)
+				while task.wait(0.2) do
+					chaseDir = nil
+					local autofarm = userConfig.autofarm
+					local on = autofarm.puppyball and autofarm.enabled
+					if on and not ballConn then
+						ballConn = workspace.ChildAdded:Connect(onAdded)
+						for _, c in ipairs(workspace:GetChildren()) do
+							onAdded(c)
+						end
+						-- Stepped runs right before physics, after Atlas has set its own direction,
+						-- so our direction is the one your character actually walks
+						stepConn = RunService.Stepped:Connect(function()
+							if chaseDir and Humanoid then
+								Humanoid:Move(chaseDir, false)
+							end
 						end)
+					elseif not on and ballConn then
+						ballConn:Disconnect()
+						stepConn:Disconnect()
+						ballConn, stepConn = nil, nil
+						ballParts, ballCount = {}, 0
 					end
-					if os.clock() - last >= 0.1 then
-						last = os.clock()
-						chaseDir = nil
-						local autofarm = userConfig.autofarm
-						local on = autofarm.puppyball and autofarm.enabled
-						if on and not ballConn then
-							hookMove()
-							ballConn = workspace.ChildAdded:Connect(onAdded)
-							for _, c in ipairs(workspace:GetChildren()) do
-								onAdded(c)
-							end
-						elseif not on and ballConn then
-							ballConn:Disconnect()
-							ballConn = nil
-							ballParts = {}
-						end
-						if on then
-							pcall(function()
-								if not (Humanoid and HumanoidRootPart and Humanoid.Health > 0) then
-									return
-								end
-								-- track Atlas's status line so we can skip converting
-								if logger and logger.status and logger.status ~= statusWrap then
-									local orig = logger.status
-									statusWrap = function(p, ...)
-										local parts = {}
-										for i = 1, select("#", ...) do
-											parts[i] = tostring(select(i, ...))
-										end
-										lastStatus = table.concat(parts, " ")
-										return orig(p, ...)
-									end
-									logger.status = statusWrap
-								end
-								if string.sub(lastStatus, 1, 10) == "Converting" then
-									return
-								end
-								local myPos = HumanoidRootPart.Position
-								local best, bestDist
-								for p in pairs(ballParts) do
-									if not p.Parent then
-										ballParts[p] = nil
-									else
-										local dist = (p.Position - myPos).Magnitude
-										if not bestDist or dist < bestDist then
-											best, bestDist = p, dist
-										end
-									end
-								end
-								-- the game counts a kick when your character touches the ball, so run into it
-								-- at 10x Reindeer Guidance, leave the ball alone until the buff is close to running out
-								local function guidanceTimeLeft()
-									local start, stacks = runAsGame(BuffTile.GetBuffInfo, "Reindeer Guidance")
-									stacks = tonumber(stacks) or 0
-									local left = 0
-									local tile = runAsGame(BuffTile.GetBuffTile, "Reindeer Guidance")
-									local bg = tile and tile.Obj and tile.Obj:FindFirstChild("BG")
-									if bg then
-										left = bg.Bar.Size.Y.Scale * 15 * 60
-									elseif tonumber(start) then
-										left = 15 * 60 - (os.time() - start)
-									end
-									return stacks, left
-								end
-								local okG, stacks, left = pcall(guidanceTimeLeft)
-								if okG and stacks >= 10 and left > (userConfig.autofarm.puppyrefresh or 240) then
-									return
-								end
-								local myField = getFieldAtPosition(myPos)
-								if best and bestDist < 60 and myField then
-									-- aim a little ahead of where the ball is moving
-									local target = best.Position + best.AssemblyLinearVelocity * 0.25
-									local ground = Vector3.new(target.X, myPos.Y, target.Z)
-									-- never leave the field: if the target is outside it, aim at the ball itself instead
-									if getFieldAtPosition(ground) ~= myField then
-										ground = Vector3.new(best.Position.X, myPos.Y, best.Position.Z)
-									end
-									local flat = Vector3.new(ground.X - myPos.X, 0, ground.Z - myPos.Z)
-									if getFieldAtPosition(ground) == myField and flat.Magnitude > 0.5 then
-										-- and stop if the next few steps would take you over the edge
-										local ahead = myPos + flat.Unit * 4
-										if getFieldAtPosition(ahead) == myField then
-											chaseDir = flat.Unit
-										end
-									end
-									if flat.Magnitude < 8 and best.Position.Y > myPos.Y + 3 then
-										Humanoid.Jump = true
-									end
-								end
-							end)
-						end
-					end
-				end
-			end)
-		end
-		do
-			-- [Boost Graph] hourly Natro-style graph of field boosts + Reindeer Guidance, posted to Discord
-			local HttpS = game:GetService("HttpService")
-			local ALWAYS = { "Pine Tree Forest", "Bamboo Field", "Blue Flower Field" }
-			local hourKey, data = nil, {}
-			local EXTRA = { ["Reindeer Guidance"] = true, ["Sticker Stack"] = true, ["Snowflake"] = true }
-			local lastSnow
-			local function stacksOf(buff)
-				local ok, _, n = pcall(runAsGame, BuffTile.GetBuffInfo, buff)
-				return ok and tonumber(n) or 0
-			end
-			local function sendBoostGraph(hk, d)
-				local url = userConfig.webhook.graphurl ~= "" and userConfig.webhook.graphurl or userConfig.webhook.url
-				if not url or url == "" then
-					return
-				end
-				local names = {}
-				for _, f in ipairs(ALWAYS) do
-					table.insert(names, f)
-				end
-				for name, mins in pairs(d) do
-					if not EXTRA[name] and not table.find(names, name) then
-						for _, v in pairs(mins) do
-							if v > 0 then
-								table.insert(names, name)
-								break
-							end
-						end
-					end
-				end
-				table.insert(names, "Snowflake")
-				table.insert(names, "Sticker Stack")
-				table.insert(names, "Reindeer Guidance")
-				local labels, datasets, scales = {}, {}, {
-					x = { ticks = { color = "#bbbbbb", maxTicksLimit = 7 }, grid = { color = "#333333" } },
-				}
-				for m = 0, 59 do
-					labels[m + 1] = string.format("%02d:%02d", hk % 24, m)
-				end
-				for i, name in ipairs(names) do
-					local onOff = name == "Snowflake" or name == "Sticker Stack"
-					local vals, top = {}, name == "Reindeer Guidance" and 10 or onOff and 1 or 4
-					for m = 0, 59 do
-						local v = d[name] and d[name][m]
-						vals[m + 1] = v or 0
-						if v and v > top then
-							top = v
-						end
-					end
-					local id = "y" .. i
-					local color = name == "Reindeer Guidance" and "#ff9f1c" or onOff and "#aaaaaa" or "#2ecc40"
-					local short = string.gsub(string.gsub(name, " Forest", ""), " Field", "")
-					table.insert(datasets, {
-						label = short, data = vals, yAxisID = id, stepped = true, fill = true,
-						borderColor = color, backgroundColor = color .. "33", pointRadius = 0, borderWidth = 2,
-					})
-					scales[id] = {
-						stack = "rows", stackWeight = 1, offset = true, min = 0, max = top,
-						ticks = { stepSize = top, color = "#bbbbbb", display = not onOff },
-						title = { display = true, text = short, color = "#ffffff" },
-						grid = { color = "#333333" },
-					}
-				end
-				local body = HttpS:JSONEncode({
-					version = "4", width = 1100, height = 90 * #names + 60, backgroundColor = "#1c1c1c",
-					chart = { type = "line", data = { labels = labels, datasets = datasets },
-						options = { animation = false, plugins = { legend = { display = false } }, scales = scales } },
-				})
-				local req = request or http_request
-				local ok, res = pcall(req, { Url = "https://quickchart.io/chart/create", Method = "POST",
-					Headers = { ["Content-Type"] = "application/json" }, Body = body })
-				if not (ok and res and res.Body) then
-					return
-				end
-				local ok2, info = pcall(HttpS.JSONDecode, HttpS, res.Body)
-				if not (ok2 and info and info.url) then
-					return
-				end
-				pcall(req, { Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" },
-					Body = HttpS:JSONEncode({ embeds = { {
-						title = string.format("Boost uptime %02d:00 - %02d:00", hk % 24, (hk + 1) % 24),
-						color = 3066944, image = { url = info.url },
-					} } }) })
-			end
-			atlasSendBoostGraph = function()
-				if hourKey then
-					sendBoostGraph(hourKey, data)
-				end
-			end
-			threadManager:Add("boostgraph", function()
-				while task.wait(10) do
-					if userConfig.webhook.boostgraph then
+					if on and ballCount > 0 then
 						pcall(function()
-							local t = os.date("*t")
-							local hk = t.hour
-							if hourKey and hk ~= hourKey then
-								local oldKey, oldData = hourKey, data
-								task.spawn(sendBoostGraph, oldKey, oldData)
-								data = {}
-							end
-							hourKey = hk
-							local function put(name, v)
-								data[name] = data[name] or {}
-								local cur = data[name][t.min]
-								if not cur or v > cur then
-									data[name][t.min] = v
+							-- forget balls that are gone; stop here if none are left
+							for p in pairs(ballParts) do
+								if not p.Parent then
+									ballParts[p] = nil
+									ballCount -= 1
 								end
 							end
-							for _, z in ipairs(fieldZones or {}) do
-								local v = stacksOf(z.name .. " Boost")
-								if v > 0 or table.find(ALWAYS, z.name) then
-									put(z.name, v)
+							if ballCount <= 0 then
+								ballCount = 0
+								return
+							end
+							if not (Humanoid and HumanoidRootPart and Humanoid.Health > 0) then
+								return
+							end
+							if logger and logger.status and logger.status ~= statusWrap then
+								local orig = logger.status
+								statusWrap = function(p, ...)
+									lastStatus = tostring((select(1, ...)))
+									return orig(p, ...)
+								end
+								logger.status = statusWrap
+							end
+							if string.sub(lastStatus, 1, 10) == "Converting" then
+								return
+							end
+							-- only re-check the buff every 2 seconds
+							if os.clock() >= guideNext then
+								guideNext = os.clock() + 2
+								local ok, full = pcall(guidanceFull)
+								guideOk = ok and full
+							end
+							if guideOk then
+								return
+							end
+							local myPos = HumanoidRootPart.Position
+							local best, bestDist
+							for p in pairs(ballParts) do
+								local dist = (p.Position - myPos).Magnitude
+								if not bestDist or dist < bestDist then
+									best, bestDist = p, dist
 								end
 							end
-							put("Reindeer Guidance", stacksOf("Reindeer Guidance"))
-							-- Sticker Stack: on while its buff is running
-							local stats = runAsGame(ClientStatCache.Get)
-							local mods = runAsGame(gameModules.StatModifiers.GetModsBySource, stats, "Sticker Stack")
-							local m1 = mods and mods[1]
-							put("Sticker Stack", (m1 and m1.Dur - (os.time() - m1.Start) > 0) and 1 or 0)
-							-- Snowflake: mark the minute whenever your snowflake count goes down (one was used)
-							local snow = stats and stats.Eggs and stats.Eggs.Snowflake or 0
-							put("Snowflake", (lastSnow and snow < lastSnow) and 1 or 0)
-							lastSnow = snow
+							if not best or bestDist > 60 then
+								return
+							end
+							local myField = getFieldAtPosition(myPos)
+							if not myField then
+								return
+							end
+							local target = best.Position + best.AssemblyLinearVelocity * 0.25
+							local ground = Vector3.new(target.X, myPos.Y, target.Z)
+							if getFieldAtPosition(ground) ~= myField then
+								ground = Vector3.new(best.Position.X, myPos.Y, best.Position.Z)
+								if getFieldAtPosition(ground) ~= myField then
+									return
+								end
+							end
+							local flat = Vector3.new(ground.X - myPos.X, 0, ground.Z - myPos.Z)
+							if flat.Magnitude > 0.5 and getFieldAtPosition(myPos + flat.Unit * 4) == myField then
+								chaseDir = flat.Unit
+							end
+							if flat.Magnitude < 8 and best.Position.Y > myPos.Y + 3 then
+								Humanoid.Jump = true
+							end
 						end)
 					end
 				end
@@ -62662,7 +62524,7 @@ do
 		addSlider("Maximum Scorching Score", farmSettings, nil, 0, 250, autofarm, "scorchingscore", {
 			Left = true,
 		})
-	farming.puppyball = addSwitch("Auto Kick Puppy Ball", farmSettings, function() end, autofarm, "puppyball", {
+	farming.puppyball = addSwitch("Farm Puppy", farmSettings, function() end, autofarm, "puppyball", {
 		Tooltip = "Runs into Puppy Bee's Fetch or\nReindeer Fetch ball to kick it",
 	})
 	farming.puppyrefresh = addSlider("Refresh 10x Guidance Below (s)", farmSettings, nil, 60, 900, autofarm, "puppyrefresh", {
@@ -65534,14 +65396,6 @@ do
 	addButton("Send Test", graphSettings, function()
 		webhookClient:sendgraph()
 	end)
-	webhook.boostgraph = addSwitch("Boost Graph (hourly)", graphSettings, function() end, webhook2, "boostgraph", {
-		Tooltip = "Posts a Natro-style graph of field boosts\nand Reindeer Guidance every hour",
-	})
-	addButton("Send Boost Graph Now", graphSettings, function()
-		if atlasSendBoostGraph then
-			task.spawn(atlasSendBoostGraph)
-		end
-	end)
 	if isDesktop then
 		uiLib.ToggleFolder(graphSettings, true)
 	end
@@ -67236,7 +67090,6 @@ if built ~= 1 then
 		uiLib.ToggleSwitch(webhook.disconnect, webhook2.disconnect)
 		uiLib.SetTextBox(webhook.disconnectid, webhook2.disconnectid)
 		uiLib.ToggleSwitch(webhook.graphenabled, webhook2.graph)
-		uiLib.ToggleSwitch(webhook.boostgraph, webhook2.boostgraph == true)
 		uiLib.SetTextBox(webhook.graphurl, webhook2.graphurl)
 		uiLib.ToggleSwitch(webhook.dashboard, webhook2.dashboard)
 		uiLib.SetTextBox(webhook.key, webhook2.key)
