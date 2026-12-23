@@ -557,6 +557,7 @@ do
 						scorching = true,
 						scorchingscore = 0,
 						puppyball = false,
+						prioorder = "",
 						puppyrefresh = 240,
 						xflame = false,
 						xflametokens = 25,
@@ -40982,6 +40983,12 @@ do
 								local Pos = p184.Pos
 								local v831 = getFieldAtPosition(Pos) or "none"
 								local v832 = string.match(p184.Icon, "%d+")
+								-- [Priority Order] remember which token each ID is
+								if not atlasTokIcon or atlasTokIconN > 3000 then
+									atlasTokIcon, atlasTokIconN = {}, 0
+								end
+								atlasTokIcon[p184.ID] = v832
+								atlasTokIconN += 1
 								local v833 = worldState.field[v831]
 								local s2
 								local s3
@@ -57356,8 +57363,81 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				return moveNear(true, p479, v3167, 4, tokenlink, v3166, true)
 			end
 		end, true, nil, { "ignoreprio" })
+		local prioCache, prioRank = nil, {}
+		local PRIO_IDS = {
+			["blue boost"] = "1442863423", ["red boost"] = "1442859163", haste = "65867881",
+			focus = "1629649299", ["baby love"] = "1472256444", melody = "253828517",
+			["inflate balloon"] = "8083436978", ["surprise party"] = "8083943936", ["fuzz bombs"] = "4889322534",
+			["pollen haze"] = "4889470194", ["target practice"] = "8173559749", precision = "8173559749",
+			inferno = "4519549299", ["flame fuel"] = "4528208186", ["summon frog"] = "4528414666",
+			triangulate = "4519523935", ["pollen mark"] = "2499540966", ["honey mark"] = "2499514197",
+			["mark surge"] = "4528379338", ["festive gift"] = "1874564120", tornado = "3582519526",
+			["dark heat"] = "4097473201", snowflake = "6087969886", ["gingerbread bear"] = "6077173317",
+			["sunflower seed"] = "1952682401", strawberry = "1952679735", pineapple = "1952681305",
+			blueberry = "1952680613", coconut = "1952681863", neonberry = "6087992633",
+			bitterberry = "6087985073", honey = "1952683491",
+		}
+		local function rankOf(id)
+			local order = userConfig.autofarm.prioorder or ""
+			if order ~= prioCache then
+				prioCache, prioRank = order, {}
+				local i = 0
+				for part in string.gmatch(order, "[^,]+") do
+					local name = string.lower(string.gsub(part, "^%s*(.-)%s*$", "%1"))
+					local tid = PRIO_IDS[name]
+					if tid and not prioRank[tid] then
+						i += 1
+						prioRank[tid] = i
+					end
+				end
+			end
+			return id and prioRank[id]
+		end
 		taskManager:Add("prioritytoken", function(p480, p481)
 			local v3176 = worldState.field[currentField]
+			-- [Priority Order] go for the highest-ranked token in the field first
+			if (userConfig.autofarm.prioorder or "") ~= "" then
+				local bestRank, bestDist, bestPos, bestKey, bestCat
+				local my = HumanoidRootPart.Position
+				local function consider(cat, k, pos, id)
+					local r = rankOf(id)
+					if not r then
+						return
+					end
+					if not p480.ignoreheight and math.abs(pos.Y - my.Y) >= 6 then
+						return
+					end
+					if p480.xflame and p480.range then
+						local ox, oz = pos.X - p480.origin.X, pos.Z - p480.origin.Z
+						if p480.range * p480.range < ox * ox + oz * oz then
+							return
+						end
+					end
+					if p480.avoid and isInAvoidZone(pos, p480.avoid) then
+						return
+					end
+					local dx, dz = pos.X - my.X, pos.Z - my.Z
+					local d = dx * dx + dz * dz
+					if not bestRank or r < bestRank or (r == bestRank and d < bestDist) then
+						bestRank, bestDist, bestPos, bestKey, bestCat = r, d, pos, k, cat
+					end
+				end
+				local icons = atlasTokIcon or {}
+				if not p481 then
+					for k, v in pairs(v3176.bufftoken) do
+						consider("bufftoken", k, v.Position, PRIO_IDS[string.lower(v.Buff)])
+					end
+					for k, v in pairs(v3176.priotoken) do
+						consider("priotoken", k, v, icons[k])
+					end
+				end
+				for k, v in pairs(v3176.priotokenloot) do
+					consider("priotokenloot", k, v, icons[k])
+				end
+				if bestPos then
+					return moveNear(true, p480, bestPos, 4, v3176[bestCat], bestKey, true)
+				end
+			end
 			local v3177
 			local v3178
 			local v3179
@@ -60392,6 +60472,201 @@ local function v3748(p583, p584, p585, p586, p587)
 	return p585
 end
 local t222 = {}
+-- [Priority Order] drag rows to set the order; tap ON/OFF to include a token
+t222.PrioOrder = function(frame, cfg, key)
+	local UIS = game:GetService("UserInputService")
+	local GuiService = game:GetService("GuiService")
+	local ALL = { "Focus", "Melody", "Haste", "Baby Love", "Blue Boost", "Red Boost", "Precision",
+		"Inflate Balloon", "Surprise Party", "Fuzz Bombs", "Pollen Haze", "Inferno", "Flame Fuel", "Dark Heat",
+		"Summon Frog", "Triangulate", "Pollen Mark", "Honey Mark", "Mark Surge", "Festive Gift", "Tornado",
+		"Snowflake", "Gingerbread Bear", "Sunflower Seed", "Strawberry", "Pineapple", "Blueberry", "Coconut",
+		"Neonberry", "Bitterberry", "Honey" }
+	local byLower = {}
+	for _, n in ipairs(ALL) do
+		byLower[string.lower(n)] = n
+	end
+	local list, enabled, used = {}, {}, {}
+	for part in string.gmatch(cfg[key] or "", "[^,]+") do
+		local n = byLower[string.lower(string.gsub(part, "^%s*(.-)%s*$", "%1"))]
+		if n and not used[n] then
+			used[n] = true
+			enabled[n] = true
+			table.insert(list, n)
+		end
+	end
+	for _, n in ipairs(ALL) do
+		if not used[n] then
+			table.insert(list, n)
+		end
+	end
+	pcall(function()
+		frame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		frame.CanvasSize = UDim2.new()
+	end)
+	local layout = frame:FindFirstChildOfClass("UIListLayout")
+	if layout then
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Padding = UDim.new(0, 4)
+	end
+	local hint = Instance.new("TextLabel")
+	hint.BackgroundTransparency = 1
+	hint.Size = UDim2.new(1, -10, 0, 30)
+	hint.LayoutOrder = 0
+	hint.Font = Enum.Font.GothamBold
+	hint.TextSize = 12
+	hint.TextWrapped = true
+	hint.TextColor3 = Color3.fromRGB(200, 200, 200)
+	hint.Text = "Drag with the handle to reorder. Turn tokens ON to prioritize them. #1 is collected first."
+	hint.Parent = frame
+	local rows = {}
+	local function save()
+		local t = {}
+		for _, n in ipairs(list) do
+			if enabled[n] then
+				table.insert(t, n)
+			end
+		end
+		cfg[key] = table.concat(t, ", ")
+		pcall(function()
+			writefile("atlas1/" .. configId .. ".json", HttpService:JSONEncode(userConfig))
+		end)
+	end
+	local function refresh()
+		local rank = 0
+		for i, n in ipairs(list) do
+			local r = rows[n]
+			r.row.LayoutOrder = i
+			if enabled[n] then
+				rank += 1
+				r.label.Text = "#" .. rank .. "  " .. n
+				r.label.TextColor3 = Color3.fromRGB(255, 255, 255)
+				r.toggle.Text = "ON"
+				r.toggle.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+			else
+				r.label.Text = n
+				r.label.TextColor3 = Color3.fromRGB(130, 130, 130)
+				r.toggle.Text = "OFF"
+				r.toggle.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
+			end
+		end
+	end
+	local dragging
+	for _, n in ipairs(list) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -10, 0, 30)
+		row.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+		row.BorderSizePixel = 0
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+		local handle = Instance.new("TextButton")
+		handle.Size = UDim2.new(0, 34, 1, 0)
+		handle.BackgroundTransparency = 1
+		handle.Text = "="
+		handle.TextSize = 24
+		handle.Font = Enum.Font.GothamBold
+		handle.TextColor3 = Color3.fromRGB(200, 200, 200)
+		handle.Parent = row
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency = 1
+		label.Position = UDim2.new(0, 38, 0, 0)
+		label.Size = UDim2.new(1, -100, 1, 0)
+		label.Font = Enum.Font.GothamBold
+		label.TextSize = 13
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Parent = row
+		local toggle = Instance.new("TextButton")
+		toggle.AnchorPoint = Vector2.new(1, 0.5)
+		toggle.Position = UDim2.new(1, -6, 0.5, 0)
+		toggle.Size = UDim2.new(0, 48, 0, 22)
+		toggle.Font = Enum.Font.GothamBold
+		toggle.TextSize = 12
+		toggle.TextColor3 = Color3.fromRGB(255, 255, 255)
+		toggle.BorderSizePixel = 0
+		Instance.new("UICorner", toggle).CornerRadius = UDim.new(0, 5)
+		toggle.Parent = row
+		rows[n] = { row = row, label = label, toggle = toggle }
+		toggle.MouseButton1Click:Connect(function()
+			enabled[n] = not enabled[n]
+			-- a token you switch on moves up under the last ON token
+			local idx = table.find(list, n)
+			table.remove(list, idx)
+			local pos = 1
+			for i, m in ipairs(list) do
+				if enabled[m] then
+					pos = i + 1
+				end
+			end
+			table.insert(list, pos, n)
+			refresh()
+			save()
+		end)
+		handle.InputBegan:Connect(function(input)
+			local t = input.UserInputType
+			if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
+				dragging = n
+				row.BackgroundColor3 = Color3.fromRGB(70, 90, 130)
+				pcall(function()
+					frame.ScrollingEnabled = false
+				end)
+			end
+		end)
+		row.Parent = frame
+	end
+	local function stopDrag()
+		if not dragging then
+			return
+		end
+		rows[dragging].row.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+		dragging = nil
+		pcall(function()
+			frame.ScrollingEnabled = true
+		end)
+		save()
+	end
+	local c1 = UIS.InputChanged:Connect(function(input)
+		if not dragging or not frame.Parent then
+			return
+		end
+		local t = input.UserInputType
+		if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseMovement then
+			return
+		end
+		local y = input.Position.Y
+		local sg = frame:FindFirstAncestorOfClass("ScreenGui")
+		if sg and not sg.IgnoreGuiInset then
+			y -= GuiService:GetGuiInset().Y
+		end
+		local cur = table.find(list, dragging)
+		local target = #list + 1
+		for i, m in ipairs(list) do
+			local r = rows[m].row
+			if y < r.AbsolutePosition.Y + r.AbsoluteSize.Y / 2 then
+				target = i
+				break
+			end
+		end
+		if target > cur then
+			target -= 1
+		end
+		if target ~= cur then
+			table.remove(list, cur)
+			table.insert(list, math.clamp(target, 1, #list + 1), dragging)
+			refresh()
+		end
+	end)
+	local c2 = UIS.InputEnded:Connect(function(input)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
+			stopDrag()
+		end
+	end)
+	frame.AncestryChanged:Connect(function()
+		if not frame.Parent then
+			c1:Disconnect()
+			c2:Disconnect()
+		end
+	end)
+	refresh()
+end
 local function v3799(p595, p596)
 	p596.TextBox.Changed:Connect(function()
 		if not p596.Parent then
@@ -60561,6 +60836,8 @@ local function v3829(p599, p600, p601, p602)
 		t222.RBCBeePriority(ScrollingFrame, p601, p602)
 	elseif p600 == "RBC Materials" then
 		t222.RBCMaterials(ScrollingFrame, p601, p602)
+	elseif p600 == "Priority Order" then
+		t222.PrioOrder(ScrollingFrame, p601, p602)
 	elseif p599 == "Configure Upgrades" then
 		t222.RBCUpgrades(ScrollingFrame, p601, p602)
 	elseif p599 == "Configure Boosts" then
@@ -62683,6 +62960,7 @@ do
 			Multiple = true,
 		}
 	)
+	addButtonToBox("Configure Priority Order", "Priority Order", farmSettings, autofarm, "prioorder")
 	farming.dupedtokens2 = addDropdown(
 		"Allowed Duped Tokens",
 		farmSettings,
