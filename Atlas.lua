@@ -42319,12 +42319,21 @@ do
 					threadManager:Add("face", function()
 						local autofarm = userConfig.autofarm
 						local face = userConfig.face
+						-- [Lighter Face] only search bubbles/balloons/flames 5 times a second, keep facing in between
+						local faceNext, faceField, faceCached = 0, nil, nil
 						while RunService.Heartbeat:Wait() do
 							if autofarm.enabled and autofarmReady and taskManager.status == "farm" then
-								local v968 = getFieldAtPosition(HumanoidRootPart.Position)
+								local scan = os.clock() >= faceNext
+								if scan then
+									faceNext = os.clock() + 0.2
+									faceField = getFieldAtPosition(HumanoidRootPart.Position)
+								end
+								local v968 = faceField
 								local Position2
 								local v970
-								if v968 == currentField then
+								if v968 == currentField and not scan then
+									Position2 = faceCached
+								elseif v968 == currentField then
 									if face.bubbles then
 										local bubble = worldState.bubble
 										for k, v in pairs(bubble) do
@@ -42508,6 +42517,7 @@ do
 											Position2 = Position
 										end
 									end
+									faceCached = Position2
 								end
 								if face.method == "BodyGyro" then
 									local BodyGyro = bodyGyro
